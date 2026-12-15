@@ -111,6 +111,11 @@ final class AppModel: ObservableObject {
     lazy var notes = NotesEngine(ling: ling, store: store)
     lazy var folderExport = FolderExporter(store: store, settings: settings)
     lazy var clean = CleanCopyEngine(ling: ling, store: store)
+    let tencentMic = TencentMicWatch()
+    private var speakingMute = false
+    private var meetingMute = false
+    private var tencentInMeeting = false
+    private var autoRoom = false
     lazy var notesWindow = NotesWindowController(model: self)
     lazy var importer = FileImporter(store: store, settings: settings, translator: translator, profiles: profiles)
     let vocabulary = Vocabulary(url: Vocabulary.defaultURL)
@@ -276,6 +281,7 @@ final class AppModel: ObservableObject {
         store.onSave = { [weak self] id in self?.folderExport.saved(id) }
         notes.finalDone = { [weak self] id in self?.clean.meetingSettled(id) }
         clean.done = { [weak self] id in self?.folderExport.saved(id) }
+        tencentMic.onChange = { [weak self] open in self?.tencentMicChanged(open) }
         folderExport.extra = { [weak self] s in CleanCopy.markdown(self?.clean.copy(s.id), s) }
         clean.words = { [weak self] in self?.vocabulary.promptLines() ?? [] }
         clean.language = { [weak self] id in TranslationService.englishName(self?.notesLanguageCode(id) ?? "zh-CN") }
@@ -666,6 +672,7 @@ final class AppModel: ObservableObject {
         if listen.isRunning, settings.hearsBoth { startRoomSide() }
         if settings.hearsRoom { store.markLiveInRoom() }
         notes.begin(session.id)
+        tencentMic.start()
         if listen.isRunning {
             showDisplay(force: byUser)
         } else {
@@ -680,6 +687,10 @@ final class AppModel: ObservableObject {
         setEnding(nil)
         diagnostics.end()
         stopRoomSide()
+        tencentMic.stop()
+        autoRoom = false
+        tencentInMeeting = false
+        meetingMute = false
         listen.stop()
         listen.router.setRecording(nil)
         roomListen.router.setRecording(nil)
@@ -891,17 +902,47 @@ final class AppModel: ObservableObject {
 
     private func muteRoomWhileSpeaking(_ phase: SpeakEngine.Phase) {
         if phase == .listening {
-            listen.setRoomMuted(true)
-            roomListen.setRoomMuted(true)
+            speakingMute = true
+            applyRoomMute()
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.speak.phase != .listening else { return }
-                self.listen.setRoomMuted(false)
-                self.roomListen.setRoomMuted(false)
+                self.speakingMute = false
+                self.applyRoomMute()
             }
         }
+    }
+
+    private func tencentMicChanged(_ open: Bool?) {
+        debugLog("tencent meeting: mic \(open.map { $0 ? "on" : "muted" } ?? "not in a meeting")")
+        let joined = open != nil && !tencentInMeeting
+        tencentInMeeting = open != nil
+        meetingMute = open == false
+        applyRoomMute()
+        guard listen.isRunning, !Recognition.legacy else { return }
+        if joined, roomListen.isRunning, roomListen.echoCancelled || roomListen.echoBypassed {
+            debugLog("tencent meeting: room mic restarted without voice processing")
+            stopRoomSide()
+            startRoomSide()
+        }
+        if open == true, !roomListen.isRunning {
+            autoRoom = true
+            store.markLiveInRoom()
+            startRoomSide()
+        } else if open == nil, autoRoom {
+            autoRoom = false
+            if !settings.hearsBoth { stopRoomSide() }
+        }
+    }
+
+    private var tencentCall: Bool { tencentInMeeting || MicUsers.currentCalls()["com.tencent.meeting"] != nil }
+
+    private func applyRoomMute() {
+        let on = speakingMute || meetingMute
+        listen.setRoomMuted(on)
+        roomListen.setRoomMuted(on)
     }
 
     var sourceSelection: String {
@@ -1415,13 +1456,14 @@ final class AppModel: ObservableObject {
 
     private func startRoomSide() {
         guard !roomListen.isRunning, !Recognition.legacy else { return }
-        roomListen.echoCancelled = roomEchoCancel
-        roomListen.echoBypassed = roomEchoBypass
+        let plain = tencentCall
+        roomListen.echoCancelled = roomEchoCancel && !plain
+        roomListen.echoBypassed = roomEchoBypass && !plain
         roomListen.shareModels(from: listen)
         roomListen.echoGate.reset()
         listen.router.setOnLoud(roomEchoGate ? { [gate = roomListen.echoGate] in gate.hold() } : nil)
         roomListen.start()
-        debugLog("hybrid: room side started (echo cancellation \(roomEchoBypass ? "bypassed" : roomEchoCancel ? "on" : "off"), gate \(roomEchoGate ? "on" : "off"))")
+        debugLog("hybrid: room side started (echo cancellation \(roomListen.echoBypassed ? "bypassed" : roomListen.echoCancelled ? "on" : "off"), gate \(roomEchoGate ? "on" : "off")\(plain ? ", in a Tencent Meeting call" : ""))")
     }
 
     private func stopRoomSide() {
