@@ -98,7 +98,7 @@ enum FolderExportFormat {
         """
     }
 
-    static func document(_ s: Session) -> String { frontmatter(s) + TranscriptExport.markdown(s) }
+    static func document(_ s: Session, clean: String = "") -> String { frontmatter(s) + TranscriptExport.markdown(s, clean: clean) }
 
     private static func format(_ date: Date, _ pattern: String, _ tz: TimeZone) -> String {
         let f = DateFormatter()
@@ -152,6 +152,7 @@ enum FolderExportFormat {
     let store: SessionStore
     let settings: any FolderExportPrefs
     var settling: (String) -> Bool = { _ in false }
+    var extra: (Session) -> String = { _ in "" }
     private let indexURL: URL
     private let queue = DispatchQueue(label: "cicada.folder-export")
     private var scheduled: DispatchWorkItem?
@@ -284,7 +285,7 @@ enum FolderExportFormat {
         for id in index.pending {
             guard let s = store.session(id) else { index.pending.removeAll { $0 == id }; continue }
             guard ready(s), !settling(id) else { continue }
-            jobs.append(Job(id: id, stem: FolderExportFormat.stem(s), old: index.files[id], text: FolderExportFormat.document(s)))
+            jobs.append(Job(id: id, stem: FolderExportFormat.stem(s), old: index.files[id], text: FolderExportFormat.document(s, clean: extra(s))))
         }
         saveIndex()
         guard !jobs.isEmpty else { return }

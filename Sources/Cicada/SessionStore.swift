@@ -494,10 +494,10 @@ enum TranscriptExport {
         return out
     }
 
-    static func markdown(_ s: Session) -> String {
+    static func markdown(_ s: Session, clean: String = "") -> String {
         var out = "# \(s.displayTitle)\n\n\(header(s))\n\n"
         let notes = notesMarkdown(s.notes)
-        if !notes.isEmpty { out += notes + "## \(L("文字记录"))\n\n" }
+        if !notes.isEmpty || !clean.isEmpty { out += notes + clean + "## \(L("文字记录"))\n\n" }
         let numbers = speakerNumbers(s), names = SpeakerLabels.names(s)
         for l in s.lines {
             let who = saysWho(s, numbers) ? " \(speakerName(l, numbers, names))" : ""

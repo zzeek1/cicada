@@ -1055,6 +1055,8 @@ struct MainWindowView: View {
                             quotes(s).frame(width: 300).padding(.trailing, 24)
                         }
                     }
+                } else if tab == "clean", importer.status(of: s) == nil, s.id != store.liveID {
+                    CleanCopyView(engine: model.clean, session: s, header: AnyView(header(s))) { t in jumpTo = t; tab = "transcript" }
                 } else {
                     transcript(s)
                 }
@@ -1145,6 +1147,7 @@ struct MainWindowView: View {
         return HStack(alignment: .center, spacing: 22) {
             tabButton(L("纪要"), id: "notes", active: active, badge: importing ? L("转完后生成") : nil).disabled(importing)
             tabButton(L("文字记录"), id: "transcript", active: active, count: s.lines.count)
+            tabButton(L("顺稿"), id: "clean", active: active).disabled(importing || store.liveID == s.id)
         }
     }
 
@@ -1153,6 +1156,8 @@ struct MainWindowView: View {
         return HStack(alignment: .center, spacing: 22) {
             if active == "transcript" {
                 Segments(options: [("both", L("双语")), ("src", L("原文")), ("dst", L("译文"))], value: view) { view = $0 }
+            } else if active == "clean" {
+                CleanCopyTools(engine: model.clean, session: s)
             } else if wideEnough, !s.lines.isEmpty {
                 Button { withAnimation(.easeOut(duration: 0.2)) { showQuotes.toggle() } } label: {
                     HStack(spacing: 5) {

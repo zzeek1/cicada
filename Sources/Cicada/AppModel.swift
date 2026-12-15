@@ -110,6 +110,7 @@ final class AppModel: ObservableObject {
     let loginItem = LoginItem()
     lazy var notes = NotesEngine(ling: ling, store: store)
     lazy var folderExport = FolderExporter(store: store, settings: settings)
+    lazy var clean = CleanCopyEngine(ling: ling, store: store)
     lazy var notesWindow = NotesWindowController(model: self)
     lazy var importer = FileImporter(store: store, settings: settings, translator: translator, profiles: profiles)
     let vocabulary = Vocabulary(url: Vocabulary.defaultURL)
@@ -271,9 +272,13 @@ final class AppModel: ObservableObject {
             }
         }
         importer.onFinished = { [weak self] id in self?.importFinished(id) }
-        folderExport.settling = { [weak self] id in self?.notes.settling(id) ?? false }
+        folderExport.settling = { [weak self] id in (self?.notes.settling(id) ?? false) || (self?.clean.settling(id) ?? false) }
         store.onSave = { [weak self] id in self?.folderExport.saved(id) }
-        notes.finalDone = { [weak self] id in self?.folderExport.settled(id) }
+        notes.finalDone = { [weak self] id in self?.clean.meetingSettled(id) }
+        clean.done = { [weak self] id in self?.folderExport.saved(id) }
+        folderExport.extra = { [weak self] s in CleanCopy.markdown(self?.clean.copy(s.id), s) }
+        clean.words = { [weak self] in self?.vocabulary.promptLines() ?? [] }
+        clean.language = { [weak self] id in TranslationService.englishName(self?.notesLanguageCode(id) ?? "zh-CN") }
         folderExport.retry()
         notes.language = { [weak self] id in
             TranslationService.englishName(self?.notesLanguageCode(id) ?? "zh-CN")
@@ -1720,7 +1725,7 @@ final class AppModel: ObservableObject {
             switch kind {
             case "word": try TranscriptExport.docx(session).write(to: url)
             case "srt": try TranscriptExport.srt(session).write(to: url, atomically: true, encoding: .utf8)
-            default: try TranscriptExport.markdown(session).write(to: url, atomically: true, encoding: .utf8)
+            default: try TranscriptExport.markdown(session, clean: CleanCopy.markdown(clean.copy(session.id), session)).write(to: url, atomically: true, encoding: .utf8)
             }
             return true
         } catch {
@@ -1977,6 +1982,7 @@ final class AppModel: ObservableObject {
             let kv = arg.split(separator: "=", maxSplits: 1).map(String.init)
             if kv.count == 2 { previewVoice(kv[1], language: kv[0]) }
         case "notesNow": notes.updateNow()
+        case "clean": clean.generate(arg)
         case "micDeniedSim":
             fakeMicDenied = arg != "off"
             checkProblem()

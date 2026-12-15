@@ -1681,3 +1681,14 @@
 "听不到你自己说的话 · 顶部红色结束后消失" = "Your own voice isn't included · The red at the top goes when it ends";
 "先在知了里点开始听" = "Start listening in Cicada first";
 "知了已结束收听" = "Cicada stopped listening";
+"顺稿" = "Clean copy";
+"文字记录有变化，顺稿可能不全" = "The transcript changed; the clean copy may be incomplete";
+"重新生成没有成功，下面是上一版" = "Couldn't regenerate; showing the previous version";
+"正在生成顺稿" = "Writing the clean copy";
+"顺稿需要 AI 服务，先在设置里填好 key" = "A clean copy needs an AI service; add a key in Settings first";
+"顺稿没有生成成功" = "Couldn't write the clean copy";
+"把文字记录去掉口头语、重复和改口，整理成通顺的文字；原文不变" = "Turns the transcript into smooth text without fillers, repeats and false starts; the original stays as it is";
+"生成顺稿" = "Write Clean Copy";
+"用现在的文字记录重新整理一遍" = "Write it again from the current transcript";
+"复制顺稿" = "Copy Clean Copy";
+"重新生成" = "Regenerate";
