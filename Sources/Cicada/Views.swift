@@ -1055,6 +1055,8 @@ struct MainWindowView: View {
                             quotes(s).frame(width: 300).padding(.trailing, 24)
                         }
                     }
+                } else if tab == "actions", importer.status(of: s) == nil, s.id != store.liveID {
+                    ActionItemsView(engine: model.actions, session: s, header: AnyView(header(s))) { t in jumpTo = t; tab = "transcript" }
                 } else if tab == "clean", importer.status(of: s) == nil, s.id != store.liveID {
                     CleanCopyView(engine: model.clean, session: s, header: AnyView(header(s))) { t in jumpTo = t; tab = "transcript" }
                 } else {
@@ -1139,13 +1141,18 @@ struct MainWindowView: View {
         }
     }
 
-    private func activeTab(_ s: Session) -> String { importer.status(of: s) != nil ? "transcript" : tab }
+    private func activeTab(_ s: Session) -> String {
+        if importer.status(of: s) != nil { return "transcript" }
+        if s.id == store.liveID, tab == "clean" || tab == "actions" { return "transcript" }
+        return tab
+    }
 
     private func tabs(_ s: Session) -> some View {
         let importing = importer.status(of: s) != nil
         let active = activeTab(s)
         return HStack(alignment: .center, spacing: 22) {
             tabButton(L("纪要"), id: "notes", active: active, badge: importing ? L("转完后生成") : nil).disabled(importing)
+            ActionItemsTabButton(engine: model.actions, id: s.id, active: active == "actions", disabled: importing || store.liveID == s.id) { tab = "actions" }
             tabButton(L("文字记录"), id: "transcript", active: active, count: s.lines.count)
             tabButton(L("顺稿"), id: "clean", active: active).disabled(importing || store.liveID == s.id)
         }
@@ -1156,6 +1163,8 @@ struct MainWindowView: View {
         return HStack(alignment: .center, spacing: 22) {
             if active == "transcript" {
                 Segments(options: [("both", L("双语")), ("src", L("原文")), ("dst", L("译文"))], value: view) { view = $0 }
+            } else if active == "actions" {
+                ActionItemsTools(engine: model.actions, session: s)
             } else if active == "clean" {
                 CleanCopyTools(engine: model.clean, session: s)
             } else if wideEnough, !s.lines.isEmpty {

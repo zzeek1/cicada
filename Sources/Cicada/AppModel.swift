@@ -111,7 +111,9 @@ final class AppModel: ObservableObject {
     lazy var notes = NotesEngine(ling: ling, store: store)
     lazy var folderExport = FolderExporter(store: store, settings: settings)
     lazy var clean = CleanCopyEngine(ling: ling, store: store)
+    lazy var actions = ActionListEngine(ling: ling, store: store)
     let tencentMic = TencentMicWatch()
+    lazy var tencentSpeakers = TencentSpeakerCoordinator(store: store)
     private var speakingMute = false
     private var meetingMute = false
     private var tencentInMeeting = false
@@ -277,14 +279,22 @@ final class AppModel: ObservableObject {
             }
         }
         importer.onFinished = { [weak self] id in self?.importFinished(id) }
-        folderExport.settling = { [weak self] id in (self?.notes.settling(id) ?? false) || (self?.clean.settling(id) ?? false) }
+        folderExport.settling = { [weak self] id in (self?.notes.settling(id) ?? false) || (self?.clean.settling(id) ?? false) || (self?.actions.settling(id) ?? false) }
         store.onSave = { [weak self] id in self?.folderExport.saved(id) }
-        notes.finalDone = { [weak self] id in self?.clean.meetingSettled(id) }
+        notes.finalDone = { [weak self] id in
+            self?.clean.meetingSettled(id)
+            self?.actions.meetingSettled(id)
+        }
         clean.done = { [weak self] id in self?.folderExport.saved(id) }
+        actions.done = { [weak self] id in self?.folderExport.saved(id) }
         tencentMic.onChange = { [weak self] open in self?.tencentMicChanged(open) }
-        folderExport.extra = { [weak self] s in CleanCopy.markdown(self?.clean.copy(s.id), s) }
+        folderExport.extra = { [weak self] s in
+            ActionList.markdown(self?.actions.list(s.id), s) + CleanCopy.markdown(self?.clean.copy(s.id), s)
+        }
         clean.words = { [weak self] in self?.vocabulary.promptLines() ?? [] }
         clean.language = { [weak self] id in TranslationService.englishName(self?.notesLanguageCode(id) ?? "zh-CN") }
+        actions.words = { [weak self] in self?.vocabulary.promptLines() ?? [] }
+        actions.language = { [weak self] id in TranslationService.englishName(self?.notesLanguageCode(id) ?? "zh-CN") }
         folderExport.retry()
         notes.language = { [weak self] id in
             TranslationService.englishName(self?.notesLanguageCode(id) ?? "zh-CN")
@@ -673,6 +683,7 @@ final class AppModel: ObservableObject {
         if settings.hearsRoom { store.markLiveInRoom() }
         notes.begin(session.id)
         tencentMic.start()
+        tencentSpeakers.begin(session.id)
         if listen.isRunning {
             showDisplay(force: byUser)
         } else {
@@ -700,6 +711,7 @@ final class AppModel: ObservableObject {
             appendHeard(held.seg, t: held.t, translation: held.translation)
         }
         let ended = store.liveID
+        if let ended { tencentSpeakers.end(ended) }
         store.end(at: endedAt, heardSpeech: listen.heardSpeech)
         if settings.speakerVoices, let ended { speakerNamer.guess(ended, force: true) }
         notes.finish()
@@ -1283,6 +1295,7 @@ final class AppModel: ObservableObject {
         let n = SpeakerLabels.voiceNumbers(s)[voice] ?? 0
         let before = SpeakerLabels.label(n, SpeakerLabels.names(s))
         speakerEdit(id) { store.setVoiceName(id, voice: voice, name) }
+        tencentSpeakers.speakerRenamed(sessionID: id, voice: voice, name: name)
         let after = store.session(id).map { SpeakerLabels.label(n, SpeakerLabels.names($0)) } ?? before
         if after != before { speakerUndo?.text = L("\(before) 已改成 \(after)") } else { speakerUndo = nil }
     }
@@ -1311,6 +1324,7 @@ final class AppModel: ObservableObject {
         let numbers = SpeakerLabels.voiceNumbers(s), names = SpeakerLabels.names(s)
         let a = SpeakerLabels.label(numbers[from] ?? 0, names), b = SpeakerLabels.label(numbers[into] ?? 0, names)
         speakerEdit(id) { store.mergeVoice(id, from, into: into) }
+        tencentSpeakers.speakerMerged(sessionID: id, from: from, into: into)
         if id == store.liveID { speakers.merge(from, into: into) }
         speakerUndo?.text = L("\(a) 已并入 \(b)")
     }
@@ -1328,11 +1342,13 @@ final class AppModel: ObservableObject {
         guard let u = speakerUndo else { return }
         speakerUndo = nil
         store.restore(u.session, u.snapshot)
+        tencentSpeakers.restoreAfterUndo(u.session)
         debugLog("speakers: undo \(u.session)")
     }
 
     private func speakerEdit(_ id: String, _ change: () -> Void) {
         guard let snap = store.voiceSnapshot(id) else { return }
+        tencentSpeakers.clearUndo()
         change()
         let undo = SpeakerUndo(session: id, snapshot: snap, text: "")
         speakerUndo = undo
@@ -1361,6 +1377,22 @@ final class AppModel: ObservableObject {
         guard store.session(id)?.voiceProfiles?[String(voice)] != nil else { return }
         speakerEdit(id) { store.setVoiceProfile(id, voice: voice, ref: nil) }
         speakerUndo?.text = L("这次不再按声纹认人")
+    }
+
+    func forgetTencentSpeaker(session id: String, voice: Int) {
+        tencentSpeakers.forget(sessionID: id, voice: voice)
+        speakerEdit(id) { store.setVoiceName(id, voice: voice, "") }
+        speakerUndo?.text = L("已忘记这个腾讯会议账号")
+    }
+
+    func backfillTencentSpeakers(session id: String) {
+        var result = (matchedLines: 0, speakers: 0)
+        speakerEdit(id) { result = tencentSpeakers.backfill(sessionID: id) }
+        if result.matchedLines > 0 {
+            speakerUndo?.text = L("已按腾讯会议日志分出 \(result.speakers) 位发言人")
+        } else {
+            speakerUndo = nil
+        }
     }
 
     func rememberSpeaker(session id: String, voice: Int, name: String? = nil) {
@@ -1600,11 +1632,23 @@ final class AppModel: ObservableObject {
             appendHeard(held.seg, t: held.t, translation: held.translation)
             if let line = lineForSegment[held.seg.id] { voicePending.insert(line) }
         }
+        let isRoom = seg.id >= ListenEngine.roomIDs || settings.listensToRoom
+        let tencentUID: String? = (!isRoom && settings.speakerVoices)
+            ? tencentSpeakers.uidForLiveLine(from: start.addingTimeInterval(t), to: start.addingTimeInterval(t + max(duration, 0.5)))
+            : nil
         guard let prev = lastHeard, store.session(store.liveID ?? "")?.lines.last?.id == prev.line,
               prev.seg.clock == seg.clock, prev.seg.sourceCode == seg.sourceCode,
               !Recognition.legacy || prev.seg.cut, !prev.seg.split,
               HeardText.continues(prev.seg.text, seg.text, gap: seg.start - prev.seg.end, cut: prev.seg.cut) else {
-            appendHeard(seg, t: t, tag: true)
+            appendHeard(seg, t: t, tag: true, tencentUID: tencentUID)
+            return
+        }
+        if let uid = tencentUID, let live = store.liveID, let prevUID = tencentSpeakers.lineUID(sessionID: live, lineID: prev.line) {
+            if prevUID == uid {
+                join(seg, onto: prev)
+            } else {
+                appendHeard(seg, t: t, tag: true, tencentUID: uid)
+            }
             return
         }
         if settings.speakerVoices, let samples = seg.voiceSamples, seg.text.filter(\.isLetter).count >= 2 {
@@ -1664,7 +1708,7 @@ final class AppModel: ObservableObject {
         heardWords()
     }
 
-    private func appendHeard(_ seg: Segment, t: Double, translation: String? = nil, tag: Bool = false) {
+    private func appendHeard(_ seg: Segment, t: Double, translation: String? = nil, tag: Bool = false, tencentUID: String? = nil) {
         lineCounter += 1
         let id = "h\(lineCounter)-\(seg.id)"
         lineForSegment[seg.id] = id
@@ -1676,7 +1720,10 @@ final class AppModel: ObservableObject {
         var kept = seg
         kept.voiceSamples = nil
         lastHeard = (kept, id)
-        if tag, settings.speakerVoices, let samples = seg.voiceSamples, seg.text.filter(\.isLetter).count >= 2 {
+        if let uid = tencentUID, let live = store.liveID, settings.speakerVoices {
+            _ = tencentSpeakers.assignLiveLine(sessionID: live, lineID: id, uid: uid)
+            speakerNamer.guess(live)
+        } else if tag, settings.speakerVoices, let samples = seg.voiceSamples, seg.text.filter(\.isLetter).count >= 2 {
             voicePending.insert(id)
             speakers.tag(lineID: id, samples: samples) { [weak self] in self?.voicePending.remove(id) }
         }
@@ -1767,7 +1814,7 @@ final class AppModel: ObservableObject {
             switch kind {
             case "word": try TranscriptExport.docx(session).write(to: url)
             case "srt": try TranscriptExport.srt(session).write(to: url, atomically: true, encoding: .utf8)
-            default: try TranscriptExport.markdown(session, clean: CleanCopy.markdown(clean.copy(session.id), session)).write(to: url, atomically: true, encoding: .utf8)
+            default: try TranscriptExport.markdown(session, clean: ActionList.markdown(actions.list(session.id), session) + CleanCopy.markdown(clean.copy(session.id), session)).write(to: url, atomically: true, encoding: .utf8)
             }
             return true
         } catch {
@@ -2025,6 +2072,12 @@ final class AppModel: ObservableObject {
             if kv.count == 2 { previewVoice(kv[1], language: kv[0]) }
         case "notesNow": notes.updateNow()
         case "clean": clean.generate(arg)
+        case "actions": actions.generate(arg)
+        case "tencentSpeakers":
+            let saved = tencentSpeakers.people.all().count
+            debugLog("tencent speakers: remembered=\(saved) watch=\(tencentSpeakers.watch.isRunning)")
+        case "tencentBackfill":
+            backfillTencentSpeakers(session: arg)
         case "micDeniedSim":
             fakeMicDenied = arg != "off"
             checkProblem()

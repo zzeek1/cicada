@@ -96,6 +96,14 @@ struct SpeakerStrip: View {
                     }
                 }
                 Spacer(minLength: 0)
+                if session.id != model.store.liveID && model.tencentSpeakers.canBackfill(session) {
+                    Button { model.backfillTencentSpeakers(session: session.id) } label: {
+                        Text("按腾讯会议分人").font(.system(size: 11)).foregroundStyle(Palette.link).underline().fixedSize()
+                    }
+                    .buttonStyle(.plain)
+                    .frame(height: 22)
+                    .help(L("根据腾讯会议日志按账号重新区分发言人，可撤销"))
+                }
                 Button { model.settings.speakerVoices = false } label: {
                     Text("不准？关掉").font(.system(size: 11)).foregroundStyle(Palette.secondary).underline().fixedSize()
                 }
@@ -190,7 +198,30 @@ struct SpeakerEditor: View {
                         Text("Ling 正在从对话里找名字…").font(.system(size: 11)).foregroundStyle(Palette.tertiary)
                     }
                 }
-                if let suggestion {
+                let tencentUID = model.tencentSpeakers.uid(sessionID: s.id, voice: voice)
+                let tencentSaved = model.tencentSpeakers.rememberedName(sessionID: s.id, voice: voice)
+                if tencentUID != nil {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: tencentSaved != nil ? "video.badge.checkmark" : "video")
+                            .font(.system(size: 13))
+                            .foregroundStyle(tencentSaved != nil ? Palette.ok : Palette.accentInk)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(tencentSaved.map { L("腾讯会议账号：\($0)") } ?? L("腾讯会议账号已识别"))
+                                .font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.ink)
+                            Text(tencentSaved != nil ? L("下次腾讯会议会自动认出；改名会同步记住。")
+                                                      : L("填一次名字保存后，下次开会自动认出，不用录声纹。"))
+                                .font(.system(size: 10)).foregroundStyle(Palette.tertiary)
+                        }
+                        Spacer(minLength: 6)
+                        if tencentSaved != nil {
+                            Button(L("忘记")) {
+                                model.forgetTencentSpeaker(session: s.id, voice: voice)
+                                close()
+                            }
+                            .buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.accentInk)
+                        }
+                    }
+                } else if let suggestion {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "person.crop.circle.badge.checkmark")
                             .font(.system(size: 13)).foregroundStyle(Palette.accentInk)
@@ -315,8 +346,13 @@ struct SpeakerEditor: View {
 
     private func apply(_ s: Session, _ guess: VoiceGuess?, _ typed: String) {
         let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let guess, name == guess.name { model.renameSpeaker(session: s.id, voice: voice, nil) }
-        else if s.voiceNames?[String(voice)] != nil || !name.isEmpty { model.renameSpeaker(session: s.id, voice: voice, name) }
+        if model.tencentSpeakers.uid(sessionID: s.id, voice: voice) != nil && !name.isEmpty {
+            model.renameSpeaker(session: s.id, voice: voice, name)
+        } else if let guess, name == guess.name {
+            model.renameSpeaker(session: s.id, voice: voice, nil)
+        } else if s.voiceNames?[String(voice)] != nil || !name.isEmpty {
+            model.renameSpeaker(session: s.id, voice: voice, name)
+        }
         close()
     }
 }

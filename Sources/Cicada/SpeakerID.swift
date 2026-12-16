@@ -227,6 +227,9 @@ enum SpeakerLabels {
     static func knownVoices(_ s: Session) -> Set<Int> {
         var known = Set((s.voiceProfiles ?? [:]).keys.compactMap(Int.init))
         if let only = singleVoice(s.lines), let name = s.voiceNames?[String(only)], !name.isEmpty { known.insert(only) }
+        for (k, name) in s.voiceNames ?? [:] where !name.isEmpty {
+            if let v = Int(k), v >= 1000 { known.insert(v) }
+        }
         return known
     }
 
